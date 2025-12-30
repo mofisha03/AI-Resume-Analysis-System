@@ -1,5 +1,17 @@
 import { useState, useEffect } from 'react';
-import { Send, Loader2, MessageSquare, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
+import { Send, Loader2, MessageSquare, CheckCircle2, XCircle, AlertCircle, Clock, Award } from 'lucide-react';
+
+interface QuestionResult {
+  id: string;
+  question: string;
+  topic: string;
+  userAnswer: string;
+  correctness: string;
+  feedback: string;
+  correctAnswer: string;
+  improvementTips: string[];
+  score: number;
+}
 
 interface InterviewSessionProps {
   sessionId: string;
@@ -17,10 +29,12 @@ interface InterviewSessionProps {
     feedback: string;
     correctAnswer: string;
     improvementTips: string[];
+    score: number;
   } | null;
   onNextQuestion: () => void;
   questionNumber: number;
   onEndInterview: () => void;
+  sessionResults: QuestionResult[];
 }
 
 export function InterviewSession({
@@ -32,14 +46,27 @@ export function InterviewSession({
   onNextQuestion,
   questionNumber,
   onEndInterview,
+  sessionResults,
 }: InterviewSessionProps) {
   const [answer, setAnswer] = useState('');
+  const [startTime, setStartTime] = useState<Date>(new Date());
+  const [questionStartTime, setQuestionStartTime] = useState<Date>(new Date());
 
   useEffect(() => {
     if (evaluation) {
       setAnswer('');
     }
   }, [evaluation]);
+
+  useEffect(() => {
+    if (currentQuestionData) {
+      setQuestionStartTime(new Date());
+    }
+  }, [currentQuestionData]);
+
+  const currentScore = sessionResults && sessionResults.length > 0 
+    ? Math.round(sessionResults.reduce((sum, r) => sum + r.score, 0) / sessionResults.length)
+    : 0;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,15 +113,23 @@ export function InterviewSession({
               Interview Practice Session
             </h1>
             <p className="text-gray-600 mt-1">
-              Question {questionNumber}
+              Question {questionNumber} {sessionResults && sessionResults.length > 0 && `• Current Score: ${currentScore}%`}
             </p>
           </div>
-          <button
-            onClick={onEndInterview}
-            className="px-4 py-2 text-sm font-medium text-gray-600 hover:text-gray-900 border border-gray-300 rounded-lg hover:bg-white transition-colors"
-          >
-            End Session
-          </button>
+          <div className="flex items-center gap-4">
+            {sessionResults && sessionResults.length > 0 && (
+              <div className="flex items-center gap-2 bg-white px-4 py-2 rounded-lg shadow">
+                <Award className="w-5 h-5 text-blue-600" />
+                <span className="font-semibold text-gray-900">{currentScore}%</span>
+              </div>
+            )}
+            <button
+              onClick={onEndInterview}
+              className="px-4 py-2 text-sm font-medium text-gray-600 hover:text-gray-900 border border-gray-300 rounded-lg hover:bg-white transition-colors"
+            >
+              End Session
+            </button>
+          </div>
         </div>
 
         {isLoadingQuestion ? (
@@ -158,8 +193,33 @@ export function InterviewSession({
             </div>
 
             <div className="bg-white rounded-2xl shadow-xl p-8">
-              <h3 className="text-xl font-bold text-gray-900 mb-3">Feedback</h3>
-              <p className="text-gray-700 leading-relaxed">{evaluation.feedback}</p>
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-xl font-bold text-gray-900">Individual Question Feedback</h3>
+                <div className="flex items-center gap-2 text-sm text-gray-600">
+                  <Clock className="w-4 h-4" />
+                  <span>Question {questionNumber} of Session</span>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div>
+                  <h4 className="font-semibold text-gray-900 mb-2">Feedback</h4>
+                  <p className="text-gray-700 leading-relaxed">{evaluation.feedback}</p>
+                </div>
+                <div>
+                  <h4 className="font-semibold text-gray-900 mb-2">Score</h4>
+                  <div className="flex items-center gap-3">
+                    <div className="text-3xl font-bold text-blue-600">{evaluation.score}%</div>
+                    <div className={`px-3 py-1 rounded-full text-sm font-semibold ${
+                      evaluation.score >= 90 ? 'bg-green-100 text-green-800' :
+                      evaluation.score >= 75 ? 'bg-blue-100 text-blue-800' :
+                      evaluation.score >= 60 ? 'bg-yellow-100 text-yellow-800' :
+                      'bg-red-100 text-red-800'
+                    }`}>
+                      {evaluation.correctness}
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div className="bg-white rounded-2xl shadow-xl p-8">

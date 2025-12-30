@@ -28,10 +28,18 @@ export function ResumeUpload({ onResumeProcessed }: ResumeUploadProps) {
     try {
       const text = await extractTextFromPDF(file);
       console.log('Extracted text length:', text.length);
+      console.log('Text preview:', text.substring(0, 200));
       
-      if (text.length < 20) {
-        throw new Error('Resume text is too short. Please provide more detailed information.');
+      if (text.length < 50) {
+        throw new Error('Resume content appears to be insufficient. Please ensure your PDF contains readable text with skills and experience details.');
       }
+      
+      // Validate that the text contains resume-like content
+      const hasResumeContent = /(?:skill|experience|education|work|project|summary|objective)/i.test(text);
+      if (!hasResumeContent) {
+        console.warn('Resume may not contain standard sections, but proceeding with analysis');
+      }
+      
       onResumeProcessed(text);
     } catch (error) {
       console.error('Error processing PDF:', error);
