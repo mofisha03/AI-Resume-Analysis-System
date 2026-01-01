@@ -27,20 +27,34 @@ export function ResumeUpload({ onResumeProcessed }: ResumeUploadProps) {
 
     try {
       const text = await extractTextFromPDF(file);
+      console.log('=== NEW RESUME UPLOAD ===');
+      console.log('File name:', file.name);
       console.log('Extracted text length:', text.length);
-      console.log('Text preview:', text.substring(0, 200));
+      console.log('Text preview:', text.substring(0, 300));
+      console.log('Timestamp:', new Date().toISOString());
       
       if (text.length < 50) {
         throw new Error('Resume content appears to be insufficient. Please ensure your PDF contains readable text with skills and experience details.');
       }
       
-      // Validate that the text contains resume-like content
-      const hasResumeContent = /(?:skill|experience|education|work|project|summary|objective)/i.test(text);
-      if (!hasResumeContent) {
-        console.warn('Resume may not contain standard sections, but proceeding with analysis');
+      // Enhanced resume content validation
+      const resumeScore = validateResumeContent(text);
+      console.log('Resume validation score:', resumeScore);
+      
+      if (resumeScore.score < 10) {
+        const suggestions = resumeScore.missingSections.length > 0 
+          ? `\n\nSuggestions: Your resume should include ${resumeScore.missingSections.join(', ')} sections.`
+          : '';
+        throw new Error(`Resume content quality is low (score: ${resumeScore.score}/100). Please ensure your PDF contains standard resume sections like skills, experience, and education.${suggestions}`);
       }
       
-      onResumeProcessed(text);
+      if (resumeScore.score < 50) {
+        console.warn(`Resume quality could be improved (score: ${resumeScore.score}/100). Missing: ${resumeScore.missingSections.join(', ')}`);
+      }
+      
+      // Add metadata for better analysis
+      const textWithMetadata = `${text}\n\n[Uploaded at: ${new Date().toISOString()}]\n[Quality Score: ${resumeScore.score}]`;
+      onResumeProcessed(textWithMetadata);
     } catch (error) {
       console.error('Error processing PDF:', error);
       const errorMessage = error instanceof Error ? error.message : 'Failed to process PDF';
@@ -161,4 +175,80 @@ export function ResumeUpload({ onResumeProcessed }: ResumeUploadProps) {
       </div>
     </div>
   );
+}
+
+// Enhanced resume content validation
+function validateResumeContent(text: string): { score: number; missingSections: string[] } {
+  const lowerText = text.toLowerCase();
+  let score = 0;
+  const missingSections: string[] = [];
+  
+  // Essential sections (15 points each)
+  const essentialSections = [
+    { name: 'Skills', patterns: [/skills?/i, /technical/i, /competencies/i, /technologies/i, /programming/i, /software/i] },
+    { name: 'Experience', patterns: [/experience/i, /work/i, /employment/i, /professional/i, /job/i, /position/i, /role/i] },
+    { name: 'Education', patterns: [/education/i, /academic/i, /degree/i, /university/i, /college/i, /school/i, /bachelor/i, /master/i] }
+  ];
+  
+  essentialSections.forEach(section => {
+    const hasSection = section.patterns.some(pattern => pattern.test(text));
+    if (hasSection) {
+      score += 15;
+    } else {
+      missingSections.push(section.name);
+    }
+  });
+  
+  // Contact information (5 points each)
+  const contactPatterns = [
+    { name: 'Email', pattern: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/ },
+    { name: 'Phone', pattern: /\b\d{3}[-.]?\d{3}[-.]?\d{4}\b|\(\d{3}\)\s*\d{3}[-.]?\d{4}/ }
+  ];
+  
+  contactPatterns.forEach(contact => {
+    if (contact.pattern.test(text)) {
+      score += 5;
+    } else {
+      missingSections.push(contact.name);
+    }
+  });
+  
+  // Technical content indicators (3 points each, max 30)
+  const techIndicators = [
+    /programming|software|development|engineer/i,
+    /javascript|python|java|react|angular|vue|node/i,
+    /database|sql|mysql|mongodb|postgresql/i,
+    /cloud|aws|azure|docker|kubernetes/i,
+    /api|rest|graphql|microservices/i,
+    /git|github|version\s+control/i,
+    /agile|scrum|project\s+management/i,
+    /testing|qa|quality\s+assurance/i,
+    /html|css|frontend|backend/i,
+    /framework|library|tool/i
+  ];
+  
+  let techScore = 0;
+  techIndicators.forEach(pattern => {
+    if (pattern.test(text) && techScore < 30) {
+      techScore += 3;
+    }
+  });
+  score += techScore;
+  
+  // Length bonus (max 20 points)
+  if (text.length > 200) score += 5;
+  if (text.length > 500) score += 5;
+  if (text.length > 1000) score += 10;
+  
+  // General resume words (2 points each, max 10)
+  const resumeWords = [/resume/i, /cv/i, /profile/i, /summary/i, /objective/i];
+  let wordScore = 0;
+  resumeWords.forEach(pattern => {
+    if (pattern.test(text) && wordScore < 10) {
+      wordScore += 2;
+    }
+  });
+  score += wordScore;
+  
+  return { score: Math.min(100, score), missingSections };
 }

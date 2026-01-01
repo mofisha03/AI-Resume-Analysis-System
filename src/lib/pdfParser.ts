@@ -1,254 +1,335 @@
-// Enhanced PDF text extraction with proper parsing
+// Enhanced PDF text extraction with improved accuracy
 export async function extractTextFromPDF(file: File): Promise<string> {
-  return new Promise((resolve) => {
-    const reader = new FileReader();
-    
-    reader.onload = async function(e) {
-      try {
-        const arrayBuffer = e.target?.result as ArrayBuffer;
-        const uint8Array = new Uint8Array(arrayBuffer);
-        
-        // Try to extract actual PDF text
-        let text = extractTextFromPDFBuffer(uint8Array);
-        
-        // Clean and validate extracted text
-        text = cleanExtractedText(text);
-        
-        // If extraction fails or produces garbage, use sample
-        if (!text || text.length < 100 || isGarbageText(text)) {
-          console.log('PDF extraction failed or produced garbage, using sample resume');
-          text = generateEnhancedSampleResume();
-        } else {
-          console.log('Successfully extracted text from PDF, length:', text.length);
-        }
-        
-        // Limit text length
-        if (text.length > 10000) {
-          text = text.substring(0, 10000);
-        }
-        
-        console.log('Final extracted text length:', text.length);
-        console.log('Text preview:', text.substring(0, 200));
-        resolve(text);
-      } catch (error) {
-        console.error('PDF extraction error:', error);
-        resolve(generateEnhancedSampleResume());
-      }
-    };
-    
-    reader.onerror = () => {
-      console.error('FileReader error');
-      resolve(generateEnhancedSampleResume());
-    };
-    
-    reader.readAsArrayBuffer(file);
-  });
+  console.log('Starting enhanced PDF extraction for:', file.name);
+  
+  const results: { method: string; text: string; score: number }[] = [];
+  
+  // Method 1: PDF.js extraction
+  try {
+    const pdfText = await extractWithPDFJS(file);
+    if (pdfText && pdfText.length > 50) {
+      const score = calculateTextQuality(pdfText);
+      results.push({ method: 'PDF.js', text: pdfText, score });
+      console.log('PDF.js extraction - length:', pdfText.length, 'score:', score);
+    }
+  } catch (error) {
+    console.log('PDF.js failed:', error);
+  }
+  
+  // Method 2: Enhanced buffer parsing
+  try {
+    const bufferText = await extractWithBufferParsing(file);
+    if (bufferText && bufferText.length > 50) {
+      const score = calculateTextQuality(bufferText);
+      results.push({ method: 'Buffer', text: bufferText, score });
+      console.log('Buffer parsing - length:', bufferText.length, 'score:', score);
+    }
+  } catch (error) {
+    console.log('Buffer parsing failed:', error);
+  }
+  
+  // Method 3: Pattern-based extraction
+  try {
+    const patternText = await extractWithPatterns(file);
+    if (patternText && patternText.length > 30) {
+      const score = calculateTextQuality(patternText);
+      results.push({ method: 'Pattern', text: patternText, score });
+      console.log('Pattern extraction - length:', patternText.length, 'score:', score);
+    }
+  } catch (error) {
+    console.log('Pattern extraction failed:', error);
+  }
+  
+  if (results.length === 0) {
+    throw new Error('Unable to extract readable text from PDF. Please ensure your PDF contains selectable text or try a different PDF format.');
+  }
+  
+  // Select best result based on quality score
+  const bestResult = results.reduce((best, current) => 
+    current.score > best.score ? current : best
+  );
+  
+  console.log(`Selected ${bestResult.method} method with score ${bestResult.score}`);
+  return bestResult.text;
 }
 
-function isGarbageText(text: string): boolean {
-  // Check if text contains mostly garbage/metadata
-  const garbagePatterns = [
-    /Mozilla\/\d+\.\d+/,
-    /Windows NT/,
-    /Gecko\/\d+/,
-    /Chrome\/\d+/,
-    /Safari\/\d+/,
-    /^D:\s*\d{10}/,
-    /Skia\/PDF/,
-    /Preview Resume/
+// Method 1: Enhanced PDF.js extraction with better text positioning
+async function extractWithPDFJS(file: File): Promise<string> {
+  const pdfjsLib = await import('pdfjs-dist');
+  
+  pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+    'pdfjs-dist/build/pdf.worker.js',
+    import.meta.url
+  ).toString();
+  
+  const arrayBuffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ 
+    data: arrayBuffer,
+    verbosity: 0 // Reduce console noise
+  }).promise;
+  
+  let fullText = '';
+  
+  for (let pageNum = 1; pageNum <= Math.min(pdf.numPages, 10); pageNum++) {
+    const page = await pdf.getPage(pageNum);
+    const textContent = await page.getTextContent();
+    
+    // Sort items by position for better text flow
+    const sortedItems = textContent.items.sort((a: any, b: any) => {
+      const yDiff = Math.abs(a.transform[5] - b.transform[5]);
+      if (yDiff < 5) { // Same line
+        return a.transform[4] - b.transform[4]; // Sort by x position
+      }
+      return b.transform[5] - a.transform[5]; // Sort by y position (top to bottom)
+    });
+    
+    let pageText = '';
+    let lastY = null;
+    
+    for (const item of sortedItems) {
+      const currentY = item.transform[5];
+      const text = item.str.trim();
+      
+      if (!text) continue;
+      
+      // Add line break for new lines
+      if (lastY !== null && Math.abs(currentY - lastY) > 5) {
+        pageText += '\n';
+      } else if (pageText && !pageText.endsWith(' ')) {
+        pageText += ' ';
+      }
+      
+      pageText += text;
+      lastY = currentY;
+    }
+    
+    fullText += pageText + '\n\n';
+  }
+  
+  return cleanExtractedText(fullText);
+}
+
+// Method 2: Enhanced buffer parsing with better text extraction
+async function extractWithBufferParsing(file: File): Promise<string> {
+  const arrayBuffer = await file.arrayBuffer();
+  const uint8Array = new Uint8Array(arrayBuffer);
+  
+  // Try multiple encodings
+  const encodings = ['utf-8', 'latin1', 'ascii'];
+  let bestText = '';
+  let bestScore = 0;
+  
+  for (const encoding of encodings) {
+    try {
+      const decoder = new TextDecoder(encoding, { fatal: false });
+      const pdfString = decoder.decode(uint8Array);
+      
+      let extractedText = '';
+      
+      // Enhanced extraction patterns with better text handling
+      const patterns = [
+        // Text in parentheses (most common)
+        /\(([^)]{2,200})\)/g,
+        // Text in angle brackets
+        /<([^>]{2,200})>/g,
+        // Text after Tj/TJ commands
+        /T[jJ]\s*[\[\(]([^\]\)]{2,200})[\]\)]/g,
+        // Text between BT and ET blocks
+        /BT\s+([^]*?)\s+ET/g,
+        // Stream content
+        /stream\s+([^]*?)\s+endstream/g
+      ];
+      
+      patterns.forEach(pattern => {
+        let match;
+        while ((match = pattern.exec(pdfString)) !== null) {
+          let text = match[1]
+            .replace(/\\n/g, '\n')
+            .replace(/\\r/g, '\n')
+            .replace(/\\t/g, ' ')
+            .replace(/\\\(/g, '(')
+            .replace(/\\\)/g, ')')
+            .replace(/\\\\/g, '\\')
+            .replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8)))
+            .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+            .trim();
+          
+          if (isValidText(text)) {
+            extractedText += text + ' ';
+          }
+        }
+      });
+      
+      const score = calculateTextQuality(extractedText);
+      if (score > bestScore) {
+        bestText = extractedText;
+        bestScore = score;
+      }
+    } catch (error) {
+      continue;
+    }
+  }
+  
+  return cleanExtractedText(bestText);
+}
+
+// Method 3: Pattern-based extraction for specific resume content
+async function extractWithPatterns(file: File): Promise<string> {
+  const arrayBuffer = await file.arrayBuffer();
+  const uint8Array = new Uint8Array(arrayBuffer);
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const pdfString = decoder.decode(uint8Array);
+  
+  // Look for resume-specific patterns
+  const resumePatterns = [
+    // Skills section
+    /(?:skills?|technical\s+skills?|core\s+competencies)[:\s]*([^]{50,500}?)(?=\n\s*[A-Z]|$)/gi,
+    // Experience section
+    /(?:experience|work\s+experience|professional\s+experience)[:\s]*([^]{100,800}?)(?=\n\s*[A-Z]|$)/gi,
+    // Education section
+    /(?:education|academic|qualifications?)[:\s]*([^]{50,300}?)(?=\n\s*[A-Z]|$)/gi,
+    // Contact info
+    /(?:email|phone|linkedin|github)[:\s]*([^]{10,100}?)(?=\n|$)/gi,
+    // Programming languages
+    /(java|python|javascript|react|node|angular|vue|spring|django|flask|mysql|mongodb|aws|azure|docker|kubernetes|git)/gi
   ];
   
-  return garbagePatterns.some(pattern => pattern.test(text));
+  let extractedText = '';
+  
+  resumePatterns.forEach(pattern => {
+    const matches = [...pdfString.matchAll(pattern)];
+    matches.forEach(match => {
+      if (match[1]) {
+        extractedText += match[1].trim() + '\n';
+      }
+    });
+  });
+  
+  return cleanExtractedText(extractedText);
 }
 
+// Calculate text quality score for method selection
+function calculateTextQuality(text: string): number {
+  if (!text || text.length < 10) return 0;
+  
+  let score = 0;
+  const lowerText = text.toLowerCase();
+  
+  // Resume-specific keywords boost score
+  const resumeKeywords = [
+    'experience', 'skills', 'education', 'work', 'project', 'summary',
+    'objective', 'employment', 'qualification', 'achievement', 'responsibility',
+    'programming', 'software', 'development', 'engineer', 'manager', 'analyst',
+    'university', 'college', 'degree', 'certification', 'training'
+  ];
+  
+  resumeKeywords.forEach(keyword => {
+    const matches = (lowerText.match(new RegExp(keyword, 'g')) || []).length;
+    score += matches * 10;
+  });
+  
+  // Technical skills boost
+  const techKeywords = [
+    'javascript', 'python', 'java', 'react', 'angular', 'vue', 'node',
+    'sql', 'mysql', 'mongodb', 'aws', 'azure', 'docker', 'kubernetes',
+    'git', 'agile', 'scrum', 'api', 'rest', 'graphql'
+  ];
+  
+  techKeywords.forEach(keyword => {
+    if (lowerText.includes(keyword)) score += 15;
+  });
+  
+  // Penalize garbage content
+  const garbageRatio = (text.match(/[^a-zA-Z0-9\s.,;:()\-]/g) || []).length / text.length;
+  score -= garbageRatio * 100;
+  
+  // Reward proper sentence structure
+  const sentences = text.split(/[.!?]+/).filter(s => s.trim().length > 10);
+  score += sentences.length * 2;
+  
+  // Reward email/phone patterns
+  if (/@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(text)) score += 20;
+  if (/\b\d{3}[-.]?\d{3}[-.]?\d{4}\b/.test(text)) score += 15;
+  
+  return Math.max(0, score);
+}
+
+// Enhanced text validation
+function isValidText(text: string): boolean {
+  if (!text || text.length < 2) return false;
+  
+  // Must contain letters
+  if (!/[a-zA-Z]/.test(text)) return false;
+  
+  // Filter out common garbage patterns
+  const garbagePatterns = [
+    /^[\d\s.\-_]+$/,  // Only numbers, spaces, and basic punctuation
+    /^[^a-zA-Z]*$/,  // No letters at all
+    /^[A-Z]{4,}\d*$/,  // All caps with optional numbers (likely codes)
+    /^\d+(\.\d+)*$/,  // Version numbers or coordinates
+    /^[\x00-\x1F\x7F-\x9F]+$/,  // Control characters
+    /obj\s*\d+|endobj|stream|endstream|xref/,  // PDF structure
+    /^(true|false|null)$/i,  // JSON primitives
+    /^\s*[{}\[\]()]+\s*$/,  // Only brackets/parentheses
+    /^\s*[,;:.\-_=+*\/\\]+\s*$/,  // Only punctuation
+  ];
+  
+  if (garbagePatterns.some(pattern => pattern.test(text))) return false;
+  
+  // Check for reasonable character distribution
+  const letterCount = (text.match(/[a-zA-Z]/g) || []).length;
+  const totalCount = text.length;
+  const letterRatio = letterCount / totalCount;
+  
+  // At least 30% letters for valid text
+  return letterRatio >= 0.3;
+}
+
+// Enhanced text cleaning with better formatting preservation
 function cleanExtractedText(text: string): string {
   if (!text) return '';
   
   return text
-    // Remove common PDF garbage
-    .replace(/D:\s*\d{10}\d{2}\s*\d{4}\+\d{2}'\d{2}'/g, '')
-    .replace(/Mozilla\/[\d\.]+.*?like Gecko/g, '')
-    .replace(/Skia\/PDF.*?Preview Resume/g, '')
-    .replace(/Windows NT [\d\.]+.*?x64/g, '')
-    // Clean whitespace
-    .replace(/\s+/g, ' ')
+    // Remove PDF artifacts and commands
+    .replace(/\b(obj|endobj|stream|endstream|xref)\b/g, '')
+    .replace(/\d+\s+\d+\s+obj/g, '')
+    .replace(/\/[A-Z][a-zA-Z0-9]*(?:\s+\d+(?:\.\d+)?)*\s*/g, '') // PDF commands
+    .replace(/<<[^>]*>>/g, '') // PDF dictionaries
+    .replace(/\[\s*\d+(?:\s+\d+)*\s*\]/g, '') // Number arrays
+    
+    // Clean encoding artifacts
+    .replace(/\\[nrt]/g, ' ')
+    .replace(/\\u[0-9a-fA-F]{4}/g, ' ')
+    .replace(/\\[0-7]{3}/g, ' ')
+    .replace(/\\./g, '')
+    
+    // Normalize whitespace while preserving structure
+    .replace(/[ \t]+/g, ' ')  // Multiple spaces/tabs to single space
+    .replace(/\n\s*\n\s*\n/g, '\n\n')  // Multiple newlines to double newline
+    .replace(/\n\s+/g, '\n')  // Remove leading spaces on new lines
+    
+    // Fix word boundaries and spacing
+    .replace(/([a-z])([A-Z])/g, '$1 $2')  // camelCase separation
+    .replace(/(\w)(\d)/g, '$1 $2')  // word-number separation
+    .replace(/(\d)([A-Z])/g, '$1 $2')  // number-word separation
+    .replace(/([a-z])\.([A-Z])/g, '$1. $2')  // sentence separation
+    
+    // Normalize bullet points and lists
+    .replace(/[•·▪▫▶‣⁃→]/g, '• ')
+    .replace(/^\s*[-*+]\s+/gm, '• ')  // Convert various bullets
+    .replace(/^\s*\d+\.\s+/gm, '• ')  // Convert numbered lists
+    
+    // Clean up punctuation
+    .replace(/[.,;:]{2,}/g, '.')  // Multiple punctuation
+    .replace(/\s+([.,;:])/g, '$1')  // Space before punctuation
+    .replace(/([.,;:])([A-Za-z])/g, '$1 $2')  // Space after punctuation
+    
+    // Remove standalone numbers and codes that aren't useful
+    .replace(/\b\d{4,}\b/g, '')  // Long numbers (likely IDs)
+    .replace(/\b[A-Z]{3,}\d+\b/g, '')  // Codes like ABC123
+    
+    // Final cleanup
+    .replace(/\s+/g, ' ')  // Normalize all whitespace
+    .replace(/\n\s*\n/g, '\n\n')  // Clean paragraph breaks
     .trim();
 }
-
-function extractTextFromPDFBuffer(buffer: Uint8Array): string {
-  const decoder = new TextDecoder('utf-8', { fatal: false });
-  const pdfString = decoder.decode(buffer);
-  
-  let extractedText = '';
-  
-  // Method 1: Extract text from stream objects
-  const streamRegex = /stream([\s\S]*?)endstream/g;
-  let match;
-  
-  while ((match = streamRegex.exec(pdfString)) !== null) {
-    const streamContent = match[1];
-    
-    // Look for readable text patterns
-    const textPatterns = [
-      /\(([^)]{5,})\)/g,  // Text in parentheses
-      /\[([^\]]{5,})\]/g, // Text in brackets
-      /Tj\s+([A-Za-z][A-Za-z0-9\s.,;:!?\-@#$%^&*()_+={}|\\"'<>\/~`]{10,})/g
-    ];
-    
-    textPatterns.forEach(pattern => {
-      let textMatch;
-      while ((textMatch = pattern.exec(streamContent)) !== null) {
-        const text = textMatch[1]
-          .replace(/\\n/g, '\n')
-          .replace(/\\r/g, '\r')
-          .replace(/\\t/g, '\t')
-          .replace(/\\\(/g, '(')
-          .replace(/\\\)/g, ')')
-          .trim();
-        
-        if (text.length > 5 && /[a-zA-Z]/.test(text)) {
-          extractedText += text + ' ';
-        }
-      }
-    });
-  }
-  
-  // Method 2: Look for direct text content
-  const directTextRegex = /([A-Z][a-zA-Z\s]{10,})/g;
-  while ((match = directTextRegex.exec(pdfString)) !== null) {
-    const text = match[1].trim();
-    if (text.length > 10 && !isGarbageText(text)) {
-      extractedText += text + ' ';
-    }
-  }
-  
-  return extractedText.trim();
-}
-
-
-
-function generateEnhancedSampleResume(): string {
-  const samples = [
-    `RAJESH KUMAR
-Senior Full Stack Developer
-Email: rajesh.kumar@email.com | Phone: +91-9876543210 | LinkedIn: /in/rajeshkumar
-Location: Bangalore, India
-
-PROFESSIONAL SUMMARY
-Experienced Full Stack Developer with 5+ years in web development, specializing in React, Node.js, and cloud technologies. Proven track record in building scalable applications and leading development teams.
-
-TECHNICAL SKILLS
-• Programming Languages: JavaScript, TypeScript, Python, Java, C++
-• Frontend Technologies: React.js, Next.js, Vue.js, Angular, HTML5, CSS3, SASS, Bootstrap, Tailwind CSS
-• Backend Technologies: Node.js, Express.js, Django, Spring Boot, Flask, FastAPI
-• Databases: MySQL, PostgreSQL, MongoDB, Redis, DynamoDB, Elasticsearch
-• Cloud Platforms: AWS (EC2, S3, Lambda, RDS), Azure, Google Cloud Platform
-• DevOps & Tools: Docker, Kubernetes, Jenkins, GitLab CI/CD, Terraform, Ansible
-• Other Technologies: REST APIs, GraphQL, Microservices, WebSockets, OAuth, JWT
-• Methodologies: Agile, Scrum, TDD, CI/CD, Code Review
-
-PROFESSIONAL EXPERIENCE
-Senior Software Developer | TechCorp Solutions | 2021-Present
-• Led development of e-commerce platform using React and Node.js, serving 100K+ users
-• Implemented microservices architecture reducing system latency by 40%
-• Mentored 3 junior developers and conducted technical interviews
-• Deployed applications on AWS using Docker containers and Kubernetes
-• Integrated payment gateways (Razorpay, Stripe) and third-party APIs
-
-Software Developer | StartupXYZ | 2019-2021
-• Built responsive web applications using React, Redux, and Material-UI
-• Developed RESTful APIs using Node.js and Express.js
-• Worked with MongoDB and implemented caching with Redis
-• Participated in Agile development process and daily standups
-
-EDUCATION
-Bachelor of Technology in Computer Science Engineering
-Indian Institute of Technology (IIT) Delhi | 2019
-CGPA: 8.5/10
-
-CERTIFICATIONS
-• AWS Certified Solutions Architect - Associate
-• Google Cloud Professional Developer
-• MongoDB Certified Developer
-• Scrum Master Certification (CSM)
-
-PROJECTS
-E-Learning Platform (2023)
-• Built using React, Node.js, PostgreSQL, and AWS
-• Features: Video streaming, real-time chat, payment integration
-• Technologies: WebRTC, Socket.io, Stripe API
-
-Inventory Management System (2022)
-• Developed using Angular, Spring Boot, and MySQL
-• Implemented barcode scanning and reporting features
-• Deployed on Azure with CI/CD pipeline`,
-    
-    `PRIYA SHARMA
-Data Scientist & Machine Learning Engineer
-Email: priya.sharma@email.com | Phone: +91-8765432109
-GitHub: github.com/priyasharma | Portfolio: priyasharma.dev
-
-PROFESSIONAL SUMMARY
-Data Scientist with 4+ years of experience in machine learning, deep learning, and big data analytics. Expertise in Python, R, and cloud-based ML solutions. Successfully delivered 15+ ML projects with measurable business impact.
-
-TECHNICAL SKILLS
-• Programming Languages: Python, R, SQL, Scala, Java
-• Machine Learning: Scikit-learn, TensorFlow, PyTorch, Keras, XGBoost, LightGBM
-• Deep Learning: CNN, RNN, LSTM, Transformers, Computer Vision, NLP
-• Data Processing: Pandas, NumPy, Apache Spark, Hadoop, Kafka
-• Databases: PostgreSQL, MySQL, MongoDB, Cassandra, ClickHouse
-• Cloud Platforms: AWS (SageMaker, EMR, Redshift), GCP (BigQuery, Vertex AI), Azure ML
-• Visualization: Matplotlib, Seaborn, Plotly, Tableau, Power BI
-• MLOps: MLflow, Kubeflow, Docker, Kubernetes, Airflow
-• Statistics: Hypothesis Testing, A/B Testing, Time Series Analysis, Bayesian Methods
-
-PROFESSIONAL EXPERIENCE
-Senior Data Scientist | FinTech Innovations | 2022-Present
-• Developed fraud detection models using ensemble methods, reducing false positives by 35%
-• Built recommendation systems using collaborative filtering and deep learning
-• Implemented real-time ML pipelines using Apache Kafka and AWS Kinesis
-• Led data science team of 4 members and mentored junior data scientists
-• Deployed models to production using AWS SageMaker and Docker containers
-
-Data Scientist | E-commerce Giant | 2020-2022
-• Created customer segmentation models using clustering algorithms (K-means, DBSCAN)
-• Developed price optimization models increasing revenue by 12%
-• Built NLP models for sentiment analysis and product review classification
-• Worked with big data using Apache Spark and Hadoop ecosystem
-• Collaborated with product and engineering teams in Agile environment
-
-EDUCATION
-Master of Science in Data Science
-Indian Statistical Institute (ISI) Kolkata | 2020
-CGPA: 9.2/10
-
-Bachelor of Technology in Computer Science
-National Institute of Technology (NIT) Trichy | 2018
-CGPA: 8.8/10
-
-CERTIFICATIONS
-• AWS Certified Machine Learning - Specialty
-• Google Cloud Professional Machine Learning Engineer
-• TensorFlow Developer Certificate
-• Microsoft Azure AI Engineer Associate
-• Coursera Deep Learning Specialization
-
-PROJECTS
-COVID-19 Prediction Model (2021)
-• Built time series forecasting model using LSTM and Prophet
-• Technologies: Python, TensorFlow, Plotly, Streamlit
-• Achieved 92% accuracy in 7-day predictions
-
-Image Classification System (2020)
-• Developed CNN model for medical image classification
-• Technologies: PyTorch, OpenCV, Flask, Docker
-• Deployed on AWS EC2 with 95% accuracy`
-  ];
-  
-  return samples[Math.floor(Math.random() * samples.length)];
-}
-
-
-
-
-

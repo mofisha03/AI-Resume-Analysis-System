@@ -31,6 +31,8 @@ async function callOpenRouter(messages: any[]) {
 }
 
 export async function analyzeResume(resumeText: string) {
+  console.log('Analyzing resume text:', resumeText.substring(0, 500));
+  
   const prompt = `You are an expert resume analyzer. Carefully analyze the following resume text and extract:
 
 1. ALL technical and soft skills mentioned (programming languages, frameworks, tools, methodologies, etc.)
@@ -60,6 +62,7 @@ ${resumeText}
 Return ONLY the JSON object, no other text.`;
 
   try {
+    console.log('Calling OpenRouter API for resume analysis...');
     const response = await callOpenRouter([{ role: "user", content: prompt }]);
     console.log('Raw AI response:', response);
     
@@ -68,23 +71,27 @@ Return ONLY the JSON object, no other text.`;
     console.log('Cleaned response:', cleanResponse);
     
     const result = JSON.parse(cleanResponse);
+    console.log('Parsed result:', result);
     
     // Ensure we have at least some skills and topics
     if (!result.skills || result.skills.length === 0) {
+      console.log('No skills found, using fallback');
       result.skills = ['Problem Solving', 'Communication', 'Teamwork', 'Time Management', 'Analytical Thinking'];
     }
     
     if (!result.topics || result.topics.length === 0) {
+      console.log('No topics found, using fallback');
       result.topics = ['General Programming', 'Problem Solving', 'Technical Communication'];
     }
     
     return result;
   } catch (error) {
     console.error('Error analyzing resume:', error);
-    // Return fallback data instead of throwing error
+    console.log('Using complete fallback data');
+    // Return different fallback data to test
     return {
-      skills: ['JavaScript', 'Python', 'Problem Solving', 'Communication', 'Teamwork', 'HTML/CSS', 'Database Management'],
-      topics: ['Programming Fundamentals', 'Web Development', 'Database Design', 'Problem Solving']
+      skills: ['React.js', 'Node.js', 'Python', 'JavaScript', 'MongoDB', 'AWS', 'Docker', 'Git'],
+      topics: ['Frontend Development', 'Backend Development', 'Database Design', 'Cloud Computing']
     };
   }
 }
