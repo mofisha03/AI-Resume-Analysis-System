@@ -1,4 +1,4 @@
-const OPENROUTER_API_KEY = import.meta.env.VITE_OPENROUTER_API_KEY || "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";
+const OPENROUTER_API_KEY = import.meta.env.VITE_OPENROUTER_API_KEY;
 
 async function callOpenRouter(messages: any[]) {
   const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
