@@ -14,10 +14,20 @@ const corsHeaders = {
 interface QuestionRequest {
   topic: string;
   difficulty?: string;
+  questionType?: 'mcq' | 'open';
+}
+
+interface MCQOption {
+  id: string;
+  text: string;
+  isCorrect: boolean;
 }
 
 interface QuestionResponse {
   question: string;
+  type: 'mcq' | 'open';
+  options?: MCQOption[];
+  correctAnswer?: string;
 }
 
 Deno.serve(async (req: Request) => {
@@ -29,7 +39,7 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
-    const { topic, difficulty = "beginner" }: QuestionRequest = await req.json();
+    const { topic, difficulty = "beginner", questionType = "mcq" }: QuestionRequest = await req.json();
 
     if (!topic || topic.trim().length === 0) {
       return new Response(
@@ -52,7 +62,31 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    const prompt = `You are a technical interviewer. Generate ONE interview question on the topic: "${topic}".
+    let prompt: string;
+    
+    if (questionType === 'mcq') {
+      prompt = `You are a technical interviewer. Generate ONE multiple choice question on the topic: "${topic}".
+Difficulty level: ${difficulty}.
+
+Generate a question with exactly 3 options (A, B, C) where only ONE is correct.
+
+Return the response in this EXACT JSON format:
+{
+  "question": "Your question here?",
+  "options": [
+    {"id": "A", "text": "Option A text", "isCorrect": false},
+    {"id": "B", "text": "Option B text", "isCorrect": true},
+    {"id": "C", "text": "Option C text", "isCorrect": false}
+  ]
+}
+
+Make sure:
+- Question is clear and specific
+- Options are realistic and plausible
+- Only one option is marked as correct
+- All options are relevant to the topic`;
+    } else {
+      prompt = `You are a technical interviewer. Generate ONE interview question on the topic: "${topic}".
 Difficulty level: ${difficulty}.
 
 The question should be:
@@ -62,6 +96,7 @@ The question should be:
 - Focused on practical understanding
 
 Return ONLY the question text, nothing else. No numbering, no labels, just the question.`;
+    }
 
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
@@ -95,14 +130,43 @@ Return ONLY the question text, nothing else. No numbering, no labels, just the q
     }
 
     const data = await response.json();
-    const question = data.choices[0]?.message?.content?.trim() || "";
+    const content = data.choices[0]?.message?.content?.trim() || "";
 
-    return new Response(
-      JSON.stringify({ question }),
-      {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+    if (questionType === 'mcq') {
+      try {
+        const mcqData = JSON.parse(content);
+        return new Response(
+          JSON.stringify({
+            question: mcqData.question,
+            type: 'mcq',
+            options: mcqData.options,
+            correctAnswer: mcqData.options.find((opt: MCQOption) => opt.isCorrect)?.text || ''
+          }),
+          {
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          }
+        );
+      } catch (parseError) {
+        console.error('Failed to parse MCQ JSON:', parseError);
+        return new Response(
+          JSON.stringify({ error: "Failed to parse MCQ response" }),
+          {
+            status: 500,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          }
+        );
       }
-    );
+    } else {
+      return new Response(
+        JSON.stringify({ 
+          question: content,
+          type: 'open'
+        }),
+        {
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
+      );
+    }
   } catch (error) {
     console.error("Error in generate-question function:", error);
     const errorMessage = error instanceof Error ? error.message : "Unknown error";

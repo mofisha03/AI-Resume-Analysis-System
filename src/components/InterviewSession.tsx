@@ -1,6 +1,12 @@
 import { useState, useEffect } from 'react';
 import { Send, Loader2, MessageSquare, CheckCircle2, XCircle, AlertCircle, Clock, Award } from 'lucide-react';
 
+interface MCQOption {
+  id: string;
+  text: string;
+  isCorrect: boolean;
+}
+
 interface QuestionResult {
   id: string;
   question: string;
@@ -11,6 +17,8 @@ interface QuestionResult {
   correctAnswer: string;
   improvementTips: string[];
   score: number;
+  type?: 'mcq' | 'open';
+  selectedOption?: string;
 }
 
 interface InterviewSessionProps {
@@ -20,8 +28,10 @@ interface InterviewSessionProps {
     id: string;
     topic: string;
     question: string;
+    type?: 'mcq' | 'open';
+    options?: MCQOption[];
   } | null;
-  onSubmitAnswer: (answer: string) => void;
+  onSubmitAnswer: (answer: string, selectedOption?: string) => void;
   isLoadingQuestion: boolean;
   isEvaluating: boolean;
   evaluation: {
@@ -49,12 +59,14 @@ export function InterviewSession({
   sessionResults,
 }: InterviewSessionProps) {
   const [answer, setAnswer] = useState('');
+  const [selectedOption, setSelectedOption] = useState<string>('');
   const [startTime, setStartTime] = useState<Date>(new Date());
   const [questionStartTime, setQuestionStartTime] = useState<Date>(new Date());
 
   useEffect(() => {
     if (evaluation) {
       setAnswer('');
+      setSelectedOption('');
     }
   }, [evaluation]);
 
@@ -70,7 +82,11 @@ export function InterviewSession({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (answer.trim() && !isEvaluating) {
+    const isMCQ = currentQuestionData?.type === 'mcq';
+    
+    if (isMCQ && selectedOption && !isEvaluating) {
+      onSubmitAnswer('', selectedOption);
+    } else if (!isMCQ && answer.trim() && !isEvaluating) {
       onSubmitAnswer(answer.trim());
     }
   };
@@ -113,7 +129,7 @@ export function InterviewSession({
               Interview Practice Session
             </h1>
             <p className="text-gray-600 mt-1">
-              Question {questionNumber} {sessionResults && sessionResults.length > 0 && `• Current Score: ${currentScore}%`}
+              Question {questionNumber} of 10 {sessionResults && sessionResults.length > 0 && `• Current Score: ${currentScore}%`}
             </p>
           </div>
           <div className="flex items-center gap-4">
@@ -150,19 +166,50 @@ export function InterviewSession({
               </h2>
 
               <form onSubmit={handleSubmit}>
-                <textarea
-                  value={answer}
-                  onChange={(e) => setAnswer(e.target.value)}
-                  placeholder="Type your answer here..."
-                  className="w-full p-4 border-2 border-gray-300 rounded-xl focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all resize-none"
-                  rows={8}
-                  disabled={isEvaluating}
-                />
+                {currentQuestionData.type === 'mcq' && currentQuestionData.options ? (
+                  <div className="space-y-4">
+                    {currentQuestionData.options.map((option) => (
+                      <label
+                        key={option.id}
+                        className={`flex items-center p-4 border-2 rounded-xl cursor-pointer transition-all ${
+                          selectedOption === option.id
+                            ? 'border-blue-500 bg-blue-50'
+                            : 'border-gray-300 hover:border-gray-400'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="mcq-option"
+                          value={option.id}
+                          checked={selectedOption === option.id}
+                          onChange={(e) => setSelectedOption(e.target.value)}
+                          disabled={isEvaluating}
+                          className="w-5 h-5 text-blue-600 mr-4"
+                        />
+                        <span className="text-lg">
+                          <strong>{option.id}.</strong> {option.text}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                ) : (
+                  <textarea
+                    value={answer}
+                    onChange={(e) => setAnswer(e.target.value)}
+                    placeholder="Type your answer here..."
+                    className="w-full p-4 border-2 border-gray-300 rounded-xl focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition-all resize-none"
+                    rows={8}
+                    disabled={isEvaluating}
+                  />
+                )}
 
                 <div className="mt-4 flex justify-end">
                   <button
                     type="submit"
-                    disabled={!answer.trim() || isEvaluating}
+                    disabled={
+                      (currentQuestionData?.type === 'mcq' ? !selectedOption : !answer.trim()) || 
+                      isEvaluating
+                    }
                     className="bg-blue-600 text-white px-8 py-3 rounded-lg font-semibold hover:bg-blue-700 transition-colors inline-flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg"
                   >
                     {isEvaluating ? (

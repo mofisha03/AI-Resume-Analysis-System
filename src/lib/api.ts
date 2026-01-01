@@ -96,8 +96,50 @@ Return ONLY the JSON object, no other text.`;
   }
 }
 
-export async function generateQuestion(topic: string, difficulty: string = 'beginner') {
-  const prompt = `You are a technical interviewer. Generate ONE interview question on the topic: "${topic}".
+export async function generateQuestion(
+  topic: string, 
+  difficulty: string = 'beginner', 
+  questionType: 'mcq' | 'open' = 'mcq'
+) {
+  if (questionType === 'mcq') {
+    const prompt = `You are a technical interviewer. Generate ONE multiple choice question on the topic: "${topic}".
+Difficulty level: ${difficulty}.
+
+Generate a question with exactly 3 options (A, B, C) where only ONE is correct.
+
+Return the response in this EXACT JSON format:
+{
+  "question": "Your question here?",
+  "options": [
+    {"id": "A", "text": "Option A text", "isCorrect": false},
+    {"id": "B", "text": "Option B text", "isCorrect": true},
+    {"id": "C", "text": "Option C text", "isCorrect": false}
+  ]
+}
+
+Make sure:
+- Question is clear and specific
+- Options are realistic and plausible
+- Only one option is marked as correct
+- All options are relevant to the topic`;
+
+    try {
+      const response = await callOpenRouter([{ role: "user", content: prompt }]);
+      const cleanResponse = response.replace(/```json\s*|```\s*/g, '').trim();
+      const mcqData = JSON.parse(cleanResponse);
+      
+      return {
+        question: mcqData.question,
+        type: 'mcq' as const,
+        options: mcqData.options,
+        correctAnswer: mcqData.options.find((opt: any) => opt.isCorrect)?.text || ''
+      };
+    } catch (error) {
+      console.error('Error generating MCQ question:', error);
+      throw new Error('Failed to generate MCQ question');
+    }
+  } else {
+    const prompt = `You are a technical interviewer. Generate ONE interview question on the topic: "${topic}".
 Difficulty level: ${difficulty}.
 
 The question should be:
@@ -108,12 +150,16 @@ The question should be:
 
 Return ONLY the question text, nothing else. No numbering, no labels, just the question.`;
 
-  try {
-    const question = await callOpenRouter([{ role: "user", content: prompt }]);
-    return { question: question.trim() };
-  } catch (error) {
-    console.error('Error generating question:', error);
-    throw new Error('Failed to generate question');
+    try {
+      const question = await callOpenRouter([{ role: "user", content: prompt }]);
+      return { 
+        question: question.trim(),
+        type: 'open' as const
+      };
+    } catch (error) {
+      console.error('Error generating open question:', error);
+      throw new Error('Failed to generate open question');
+    }
   }
 }
 
@@ -133,16 +179,26 @@ Evaluate this answer and provide a detailed assessment in the following JSON for
   "correctness": "Excellent" or "Good" or "Average" or "Poor",
   "feedback": "Detailed feedback on what the candidate did well and what they missed (2-3 sentences)",
   "correctAnswer": "A comprehensive correct answer to the question (2-3 sentences)",
-  "improvementTips": ["tip1", "tip2", "tip3"]
+  "improvementTips": ["tip1", "tip2", "tip3"],
+  "score": 85
 }
 
-Be constructive, specific, and helpful. Return ONLY the JSON object, no additional text.`;
+Score should be 0-100 based on answer quality. Be constructive, specific, and helpful. Return ONLY the JSON object, no additional text.`;
 
   try {
     const response = await callOpenRouter([{ role: "user", content: prompt }]);
     // Clean the response by removing markdown code blocks
     const cleanResponse = response.replace(/```json\s*|```\s*/g, '').trim();
-    return JSON.parse(cleanResponse);
+    const result = JSON.parse(cleanResponse);
+    
+    // Ensure score exists
+    if (!result.score) {
+      result.score = result.correctness === 'Excellent' ? 95 :
+                    result.correctness === 'Good' ? 80 :
+                    result.correctness === 'Average' ? 65 : 40;
+    }
+    
+    return result;
   } catch (error) {
     console.error('Error evaluating answer:', error);
     throw new Error('Failed to evaluate answer');
